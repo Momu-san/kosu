@@ -167,7 +167,7 @@ pre,.scroll{overflow-x:auto}
       <span class="num" id="mlabel"></span>
       <button class="ghost" id="mnext" aria-label="次の月">→</button>
     </div>
-    <div class="acts" style="display:flex;gap:8px;flex-wrap:wrap"><button id="csv">CSVをコピー</button></div>
+    
   </div>
   <div class="sum">
     <div>
@@ -224,7 +224,6 @@ const pad=n=>String(n).padStart(2,"0");
 const key=d=>d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate());
 const ymOf=k=>k.slice(0,7);
 const fmt=m=>{m=Math.round(m)||0;return Math.floor(m/60)+":"+pad(m%60)};
-const hrs=m=>String(Math.round(m/60*100)/100);
 const isWork=d=>d.getDay()>0&&d.getDay()<6&&!HOL.has(key(d));
 
 let cur=new Date();cur.setHours(12,0,0,0);
@@ -456,15 +455,6 @@ $("bkDo").onclick=()=>{
 };
 showLast();
 $("mtable").addEventListener("change",e=>{const sl=e.target.closest("select[data-k]");if(!sl)return;const k=sl.dataset.k,v=sl.value;setLeave(k,v);const [y,m,d]=k.split("-").map(Number);flash(m+"月"+d+"日を「"+(v?LV[v]:"通常勤務")+"」にしました");renderMonth();if(key(cur)===k)renderDay()});
-function csvText(){
-  const days=monthDays(view);
-  const lines=[["日付",...COS.map(c=>c.n),"合計","有給"].join(",")];
-  days.filter(d=>isWork(d)||dayTotal(key(d))>0).forEach(d=>{const k=key(d);lines.push([k,...COS.map(c=>hrs(getMin(k,c.k))),hrs(dayTotal(k)),isWork(d)&&leaveOf(k)?(leaveOf(k)==="full"?"全日":"半日"):""].join(","))});
-  const t={};COS.forEach(c=>t[c.k]=days.reduce((s,d)=>s+getMin(key(d),c.k),0));
-  lines.push(["合計",...COS.map(c=>hrs(t[c.k])),hrs(COS.reduce((s,c)=>s+t[c.k],0))].join(","));
-  return lines.join("\n");
-}
-$("csv").onclick=async()=>{if(await copyText(csvText()))flash("CSV（時間単位）をコピーしました")};
 
 render();tick();
 setStatus("この端末に保存中");
