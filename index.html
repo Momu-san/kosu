@@ -167,7 +167,7 @@ pre,.scroll{overflow-x:auto}
       <span class="num" id="mlabel"></span>
       <button class="ghost" id="mnext" aria-label="次の月">→</button>
     </div>
-    <div class="acts" style="display:flex;gap:8px;flex-wrap:wrap"><button id="csv">CSVをコピー</button><button id="csvSave">CSVを保存</button></div>
+    <div class="acts" style="display:flex;gap:8px;flex-wrap:wrap"><button id="csv">CSVをコピー</button></div>
   </div>
   <div class="sum">
     <div>
@@ -465,7 +465,6 @@ function csvText(){
   return lines.join("\n");
 }
 $("csv").onclick=async()=>{if(await copyText(csvText()))flash("CSV（時間単位）をコピーしました")};
-$("csvSave").onclick=()=>{try{saveFile("kosu-"+view.getFullYear()+"-"+pad(view.getMonth()+1)+".csv","\ufeff"+csvText(),"text/csv");flash("CSVを保存しました")}catch(e){flash("保存できませんでした")}};
 
 render();tick();
 setStatus("この端末に保存中");
