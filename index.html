@@ -78,7 +78,8 @@ button:active{transform:translateY(1px)}
 .mhead .m{display:flex;gap:8px;align-items:center}
 .mhead .m span{font-size:22px;font-weight:800;padding:0 4px}
 .sum{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:24px;margin-bottom:24px}
-.kpi{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.kpi{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,120px),1fr));gap:10px}
+.kpi .ot .v{color:var(--acc)}
 .kpi div{background:var(--card);border-radius:12px;padding:12px}
 .kpi .l{font-size:13px;color:var(--mute)}
 .kpi .v{font-size:30px;line-height:1.1}
@@ -102,6 +103,7 @@ td.lvc select{font:inherit;font-size:16px;min-height:40px;border-radius:8px;bord
 td.lvc select.set{border-color:var(--acc);color:var(--acc);font-weight:600}
 td.lvc span{font-size:13px;color:var(--mute)}
 td.tm{text-align:left;padding-inline:4px}
+td.ot:not(.z){color:var(--acc);font-weight:600}
 td.tm input{font:inherit;font-size:16px;min-height:40px;width:7.4em;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:0 4px;font-variant-numeric:tabular-nums}
 td.tm input.chg{border-color:var(--ink);font-weight:600}
 td.tm input:placeholder-shown,td.tm input:invalid{color:var(--mute)}
@@ -176,7 +178,9 @@ pre,.scroll{overflow-x:auto}
   <div class="sum">
     <div>
       <div class="kpi">
-        <div><div class="l">月合計</div><div class="v num" id="mtotal"></div></div>
+        <div><div class="l">稼働時間</div><div class="v num" id="mwork"></div></div>
+        <div class="ot"><div class="l">残業時間</div><div class="v num" id="mot"></div></div>
+        <div><div class="l">工数合計</div><div class="v num" id="mtotal"></div></div>
         <div><div class="l">稼働日（有給除く）</div><div class="v num" id="mdays"></div></div>
         <div><div class="l">稼働率</div><div class="v num" id="mrate"></div></div>
       </div>
@@ -185,7 +189,7 @@ pre,.scroll{overflow-x:auto}
     <div class="rows" id="mrows"></div>
   </div>
   <div class="scroll"><table id="mtable"></table></div>
-  <div class="note">稼働可能時間は日ごとに「終業−始業」で計算し、6時間を超える日は休憩1時間を差し引きます（初期値 8:30〜16:30＝7時間）。半休の日は始業・終業が空欄なら3時間30分、入れればその時間で計算します。全休・土日祝も、時刻を入れた日は稼働日として数えます。変えた時刻は太字で表示されます。この一覧は上の入力中の日付とは連動しません。</div>
+  <div class="note">稼働時間は日ごとに「終業−始業」で計算し、6時間を超える日は休憩1時間を差し引きます（初期値 8:30〜16:30＝7時間）。1日6時間を超えた分が残業です。半休の日は始業・終業が空欄なら3時間30分、入れればその時間で計算します。全休・土日祝も、時刻を入れた日は稼働日として数えます。変えた時刻は太字で表示されます。この一覧は上の入力中の日付とは連動しません。</div>
 </section>
 
 <section class="band bk">
@@ -278,6 +282,8 @@ const dayTotal=k=>COS.reduce((s,c)=>s+getMin(k,c.k),0);
 const leaveOf=k=>{const v=((months[ymOf(k)]||{}).leave||{})[k];return v==="full"||v==="half"?v:""};
 const toMin=t=>{const [h,m]=t.split(":").map(Number);return h*60+m};
 const spanOf=d=>{const s=timeOf(d,"s"),e=timeOf(d,"e");if(!TRX.test(s)||!TRX.test(e))return null;const sp=toMin(e)-toMin(s);if(sp<=0)return null;return sp>360?sp-60:sp};
+const OT_BASE=360;
+const otOf=d=>Math.max(0,capOf(d)-OT_BASE);
 const capOf=d=>{const sp=spanOf(d);if(sp!==null)return sp;if(!isWork(d))return 0;const l=leaveOf(key(d));return l==="full"?0:l==="half"?CAP/2:CAP};
 const DEF_S="08:30",DEF_E="16:30",TRX=/^([01]\d|2[0-3]):[0-5]\d$/;
 const timeOf=(d,f)=>{const k=key(d),h=((months[ymOf(k)]||{}).hours||{})[k];
@@ -372,11 +378,13 @@ function renderMonth(){
   const all=COS.reduce((s,c)=>s+tot[c.k],0),cap=days.reduce((s,d)=>s+capOf(d),0);
   const nf=work.filter(d=>leaveOf(key(d))==="full").length,nh=work.filter(d=>leaveOf(key(d))==="half").length;
   const wdays=days.reduce((s,d)=>s+(capOf(d)>0?(isWork(d)&&leaveOf(key(d))==="half"?.5:1):0),0);
+  const ot=days.reduce((s,d)=>s+otOf(d),0);
+  $("mwork").textContent=fmt(cap);$("mot").textContent=fmt(ot);
   $("mtotal").textContent=fmt(all);
   $("mdays").textContent=(wdays%1?wdays.toFixed(1):wdays)+"日";
   $("mrate").textContent=cap?Math.round(all/cap*100)+"%":"—";
   const ex=days.filter(d=>!isWork(d)&&capOf(d)>0).length;
-  $("mcap").textContent="所定 "+work.length+"日"+(nf||nh?"（有給 全日"+nf+"日・半日"+nh+"回）":"")+(ex?"＋休日出勤 "+ex+"日":"")+"。稼働可能時間 "+fmt(cap)+"（始業・終業から計算）。稼働率はこれに対する記録済み工数の割合です。";
+  $("mcap").textContent="所定 "+work.length+"日"+(nf||nh?"（有給 全日"+nf+"日・半日"+nh+"回）":"")+(ex?"＋休日出勤 "+ex+"日":"")+"。稼働時間は始業・終業から計算し、1日6時間を超えた分を残業としています。稼働率は稼働時間に対する工数合計の割合です。";
   const mx=Math.max(1,...COS.map(c=>tot[c.k]));
   $("mrows").innerHTML=COS.map(c=>"<div class='row'><span><span class='sw' style='background:var(--c"+c.k+")'></span>"+c.n+"</span><span class='bar'><i style='width:"+(tot[c.k]/mx*100)+"%;background:var(--c"+c.k+")'></i></span><span class='r num'>"+fmt(tot[c.k])+"<small>"+(all?Math.round(tot[c.k]/all*100):0)+"%</small></span></div>").join("");
   renderTable(days,tot,all);
@@ -385,12 +393,12 @@ function renderTable(days,tot,all){
   const tb=$("mtable"),ym=ymOf(key(days[0])),tk=key(new Date());
   if(tb.dataset.ym!==ym){
     tb.dataset.ym=ym;
-    tb.innerHTML="<thead><tr><th>日付</th><th>有給</th><th>始業</th><th>終業</th>"+COS.map(c=>"<th>"+c.n+"</th>").join("")+"<th>合計</th></tr></thead><tbody>"+
+    tb.innerHTML="<thead><tr><th>日付</th><th>有給</th><th>始業</th><th>終業</th><th>稼働</th><th>残業</th>"+COS.map(c=>"<th>"+c.n+"</th>").join("")+"<th>合計</th></tr></thead><tbody>"+
       days.map(d=>{const k=key(d);return "<tr data-k='"+k+"'><td>"+d.getDate()+"日（"+WD[d.getDay()]+"）</td><td class='lvc'>"+
         (isWork(d)?"<select data-k='"+k+"' aria-label='"+(d.getMonth()+1)+"月"+d.getDate()+"日の有給'><option value=''>—</option><option value='half'>半休</option><option value='full'>全休</option></select>":"<span>"+(HOL.has(k)?"祝日":"休日")+"</span>")+
         "</td>"+["s","e"].map(f=>"<td class='tm'><input type='time' step='300' data-k='"+k+"' data-f='"+f+"' aria-label='"+(d.getMonth()+1)+"月"+d.getDate()+"日の"+(f==="s"?"始業":"終業")+"時刻'></td>").join("")+
-        COS.map(c=>"<td class='num' data-c='"+c.k+"'></td>").join("")+"<td class='num' data-c='sum'></td></tr>"}).join("")+
-      "</tbody><tfoot><tr><td>合計</td><td></td><td></td><td></td>"+COS.map(c=>"<td class='num' data-c='"+c.k+"'></td>").join("")+"<td class='num' data-c='sum'></td></tr></tfoot>";
+        "<td class='num' data-c='wk'></td><td class='num ot' data-c='ot'></td>"+COS.map(c=>"<td class='num' data-c='"+c.k+"'></td>").join("")+"<td class='num' data-c='sum'></td></tr>"}).join("")+
+      "</tbody><tfoot><tr><td>合計</td><td></td><td></td><td></td><td class='num' data-c='wk'></td><td class='num ot' data-c='ot'></td>"+COS.map(c=>"<td class='num' data-c='"+c.k+"'></td>").join("")+"<td class='num' data-c='sum'></td></tr></tfoot>";
   }
   const put=(td,m)=>{const t=m?fmt(m):"–";if(td.textContent!==t)td.textContent=t;td.classList.toggle("z",!m)};
   days.forEach(d=>{
@@ -402,9 +410,11 @@ function renderTable(days,tot,all){
       const h=((months[ym]||{}).hours||{})[k];inp.classList.toggle("chg",!!(h&&typeof h[inp.dataset.f]==="string"))});
     COS.forEach(c=>put(tr.querySelector("td[data-c='"+c.k+"']"),getMin(k,c.k)));
     put(tr.querySelector("td[data-c=sum]"),dayTotal(k));
+    put(tr.querySelector("td[data-c=wk]"),capOf(d));put(tr.querySelector("td[data-c=ot]"),otOf(d));
   });
   const ft=tb.querySelector("tfoot tr");
   COS.forEach(c=>put(ft.querySelector("td[data-c='"+c.k+"']"),tot[c.k]));put(ft.querySelector("td[data-c=sum]"),all);
+  put(ft.querySelector("td[data-c=wk]"),days.reduce((s,d)=>s+capOf(d),0));put(ft.querySelector("td[data-c=ot]"),days.reduce((s,d)=>s+otOf(d),0));
 }
 function render(){renderDay();renderMonth()}
 
