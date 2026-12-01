@@ -101,6 +101,10 @@ td.lvc{text-align:left}
 td.lvc select{font:inherit;font-size:16px;min-height:40px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:0 6px}
 td.lvc select.set{border-color:var(--acc);color:var(--acc);font-weight:600}
 td.lvc span{font-size:13px;color:var(--mute)}
+td.tm{text-align:left;padding-inline:4px}
+td.tm input{font:inherit;font-size:16px;min-height:40px;width:7.4em;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:0 4px;font-variant-numeric:tabular-nums}
+td.tm input.chg{border-color:var(--ink);font-weight:600}
+td.tm input:placeholder-shown,td.tm input:invalid{color:var(--mute)}
 tr.offday td{color:var(--mute)}
 td.z{color:var(--line)}
 tfoot td{font-weight:800;border-bottom:0;border-top:2px solid var(--ink)}
@@ -181,7 +185,7 @@ pre,.scroll{overflow-x:auto}
     <div class="rows" id="mrows"></div>
   </div>
   <div class="scroll"><table id="mtable"></table></div>
-  <div class="note">「有給」列で全休・半休を選ぶと、稼働日と稼働可能時間に反映されます（半休＝3時間30分）。この一覧は上の入力中の日付とは連動しません。</div>
+  <div class="note">「有給」列で全休・半休を選ぶと、稼働日と稼働可能時間に反映されます（半休＝3時間30分）。始業・終業は稼働日に8:30／16:30が入っています。変えた時刻は太字で表示されます。この一覧は上の入力中の日付とは連動しません。</div>
 </section>
 
 <section class="band bk">
@@ -201,7 +205,7 @@ pre,.scroll{overflow-x:auto}
     <textarea id="bkText" placeholder="「バックアップをコピー」で控えたテキストを貼り付け"></textarea>
     <button id="bkPaste">貼り付けた内容を確認</button>
   </details>
-  <div class="note">全社・全月の工数、有給、計測中のタイマーを1つのファイル（.json）に保存します。保存ボタンが効かない環境では「コピー」を使い、メモ帳などに貼って保管してください。復元すると、今の記録はファイルの内容に置き換わります。</div>
+  <div class="note">全社・全月の工数、有給、始業・終業時刻、計測中のタイマーを1つのファイル（.json）に保存します。保存ボタンが効かない環境では「コピー」を使い、メモ帳などに貼って保管してください。復元すると、今の記録はファイルの内容に置き換わります。</div>
 </section>
 
 <div class="cbox" id="cbox" role="dialog" aria-modal="true" aria-labelledby="cboxT"><div>
@@ -273,6 +277,19 @@ const getMin=(k,c)=>Math.max(0,Number(dayData(k)[c])||0);
 const dayTotal=k=>COS.reduce((s,c)=>s+getMin(k,c.k),0);
 const leaveOf=k=>{const v=((months[ymOf(k)]||{}).leave||{})[k];return v==="full"||v==="half"?v:""};
 const capOf=d=>{if(!isWork(d))return 0;const l=leaveOf(key(d));return l==="full"?0:l==="half"?CAP/2:CAP};
+const DEF_S="08:30",DEF_E="16:30",TRX=/^([01]\d|2[0-3]):[0-5]\d$/;
+const timeOf=(d,f)=>{const k=key(d),h=((months[ymOf(k)]||{}).hours||{})[k];
+  if(h&&typeof h[f]==="string")return h[f];
+  return isWork(d)&&leaveOf(k)!=="full"?(f==="s"?DEF_S:DEF_E):""};
+function setTime(k,f,v){
+  const ym=ymOf(k);const m=months[ym]=months[ym]||{days:{}};
+  m.hours=Object.assign({},m.hours);const h=Object.assign({},m.hours[k]);
+  const [y,mo,dd]=k.split("-").map(Number),d=new Date(y,mo-1,dd,12);
+  const def=isWork(d)&&leaveOf(k)!=="full"?(f==="s"?DEF_S:DEF_E):"";
+  if(v===def)delete h[f];else h[f]=v;
+  if(Object.keys(h).length)m.hours[k]=h;else delete m.hours[k];
+  cache();dirty.add(ym);scheduleSave();
+}
 const LV={full:"有給（全日）",half:"有給（半日）"};
 function setLeave(k,v){
   const ym=ymOf(k);const m=months[ym]=months[ym]||{days:{}};
@@ -307,7 +324,7 @@ async function flush(){
   saving=true;
   while(dirty.size){
     const ym=[...dirty][0];dirty.delete(ym);
-    try{await db.collection("data/users/"+uid).doc(ym).set({days:(months[ym]||{}).days||{},leave:(months[ym]||{}).leave||{}});setStatus("保存済み")}
+    try{await db.collection("data/users/"+uid).doc(ym).set({days:(months[ym]||{}).days||{},leave:(months[ym]||{}).leave||{},hours:(months[ym]||{}).hours||{}});setStatus("保存済み")}
     catch(e){
       if(e&&e.code==="unavailable"){dirty.add(ym);await new Promise(r=>setTimeout(r,1500+Math.random()*1000));}
       else{setStatus("保存できませんでした（この端末には残っています）");break}
@@ -362,11 +379,12 @@ function renderTable(days,tot,all){
   const tb=$("mtable"),ym=ymOf(key(days[0])),tk=key(new Date());
   if(tb.dataset.ym!==ym){
     tb.dataset.ym=ym;
-    tb.innerHTML="<thead><tr><th>日付</th><th>有給</th>"+COS.map(c=>"<th>"+c.n+"</th>").join("")+"<th>合計</th></tr></thead><tbody>"+
+    tb.innerHTML="<thead><tr><th>日付</th><th>有給</th><th>始業</th><th>終業</th>"+COS.map(c=>"<th>"+c.n+"</th>").join("")+"<th>合計</th></tr></thead><tbody>"+
       days.map(d=>{const k=key(d);return "<tr data-k='"+k+"'><td>"+d.getDate()+"日（"+WD[d.getDay()]+"）</td><td class='lvc'>"+
         (isWork(d)?"<select data-k='"+k+"' aria-label='"+(d.getMonth()+1)+"月"+d.getDate()+"日の有給'><option value=''>—</option><option value='half'>半休</option><option value='full'>全休</option></select>":"<span>"+(HOL.has(k)?"祝日":"休日")+"</span>")+
-        "</td>"+COS.map(c=>"<td class='num' data-c='"+c.k+"'></td>").join("")+"<td class='num' data-c='sum'></td></tr>"}).join("")+
-      "</tbody><tfoot><tr><td>合計</td><td></td>"+COS.map(c=>"<td class='num' data-c='"+c.k+"'></td>").join("")+"<td class='num' data-c='sum'></td></tr></tfoot>";
+        "</td>"+["s","e"].map(f=>"<td class='tm'><input type='time' step='300' data-k='"+k+"' data-f='"+f+"' aria-label='"+(d.getMonth()+1)+"月"+d.getDate()+"日の"+(f==="s"?"始業":"終業")+"時刻'></td>").join("")+
+        COS.map(c=>"<td class='num' data-c='"+c.k+"'></td>").join("")+"<td class='num' data-c='sum'></td></tr>"}).join("")+
+      "</tbody><tfoot><tr><td>合計</td><td></td><td></td><td></td>"+COS.map(c=>"<td class='num' data-c='"+c.k+"'></td>").join("")+"<td class='num' data-c='sum'></td></tr></tfoot>";
   }
   const put=(td,m)=>{const t=m?fmt(m):"–";if(td.textContent!==t)td.textContent=t;td.classList.toggle("z",!m)};
   days.forEach(d=>{
@@ -374,6 +392,8 @@ function renderTable(days,tot,all){
     const w=isWork(d),lv=w?leaveOf(k):"";
     const cls=(w?"":"offday ")+lv+(k===tk?" tdy":"");if(tr.className!==cls.trim())tr.className=cls.trim();
     const sel=tr.querySelector("select");if(sel){if(sel.value!==lv)sel.value=lv;sel.classList.toggle("set",!!lv)}
+    tr.querySelectorAll("input[data-f]").forEach(inp=>{if(document.activeElement===inp)return;const v=timeOf(d,inp.dataset.f);if(inp.value!==v)inp.value=v;
+      const h=((months[ym]||{}).hours||{})[k];inp.classList.toggle("chg",!!(h&&typeof h[inp.dataset.f]==="string"))});
     COS.forEach(c=>put(tr.querySelector("td[data-c='"+c.k+"']"),getMin(k,c.k)));
     put(tr.querySelector("td[data-c=sum]"),dayTotal(k));
   });
@@ -426,12 +446,15 @@ function clean(o){
   if(!o||typeof o!=="object"||o.app!=="kosu"||!o.months||typeof o.months!=="object")throw 0;
   const out={},okC=new Set(COS.map(c=>c.k));let nd=0;
   for(const ym of Object.keys(o.months)){
-    if(!/^\d{4}-\d{2}$/.test(ym))continue;const src=o.months[ym]||{},m={days:{},leave:{}};
+    if(!/^\d{4}-\d{2}$/.test(ym))continue;const src=o.months[ym]||{},m={days:{},leave:{},hours:{}};
     for(const k of Object.keys(src.days||{})){if(!/^\d{4}-\d{2}-\d{2}$/.test(k)||k.slice(0,7)!==ym)continue;const d={};
       for(const c of Object.keys(src.days[k]||{})){const v=Math.round(Number(src.days[k][c]));if(okC.has(c)&&isFinite(v)&&v>0)d[c]=v}
       if(Object.keys(d).length){m.days[k]=d;nd++}}
     for(const k of Object.keys(src.leave||{})){const v=src.leave[k];if(/^\d{4}-\d{2}-\d{2}$/.test(k)&&k.slice(0,7)===ym&&(v==="full"||v==="half"))m.leave[k]=v}
-    if(Object.keys(m.days).length||Object.keys(m.leave).length)out[ym]=m;
+    for(const k of Object.keys(src.hours||{})){if(!/^\d{4}-\d{2}-\d{2}$/.test(k)||k.slice(0,7)!==ym)continue;const h={},sh=src.hours[k]||{};
+      for(const f of ["s","e"])if(typeof sh[f]==="string"&&(sh[f]===""||TRX.test(sh[f])))h[f]=sh[f];
+      if(Object.keys(h).length)m.hours[k]=h}
+    if(Object.keys(m.days).length||Object.keys(m.leave).length||Object.keys(m.hours).length)out[ym]=m;
   }
   const t=o.timer&&okC.has(o.timer.co)&&Number(o.timer.start)>0?{co:o.timer.co,start:Number(o.timer.start)}:null;
   return {months:out,timer:t,nd,exported:o.exported};
@@ -449,12 +472,12 @@ $("bkCancel").onclick=()=>{pending=null;$("bkConfirm").classList.remove("on")};
 $("bkDo").onclick=()=>{
   if(!pending)return;
   const all=new Set([...Object.keys(months),...Object.keys(pending.months)]);
-  months=pending.months;all.forEach(ym=>{if(!months[ym])months[ym]={days:{},leave:{}};dirty.add(ym)});
+  months=pending.months;all.forEach(ym=>{if(!months[ym])months[ym]={days:{},leave:{},hours:{}};dirty.add(ym)});
   cache();scheduleSave();run=pending.timer;saveTimer();undo=[];pending=null;
   $("bkConfirm").classList.remove("on");$("bkText").value="";render();tick();flash("バックアップから復元しました");
 };
 showLast();
-$("mtable").addEventListener("change",e=>{const sl=e.target.closest("select[data-k]");if(!sl)return;const k=sl.dataset.k,v=sl.value;setLeave(k,v);const [y,m,d]=k.split("-").map(Number);flash(m+"月"+d+"日を「"+(v?LV[v]:"通常勤務")+"」にしました");renderMonth();if(key(cur)===k)renderDay()});
+$("mtable").addEventListener("change",e=>{const ti=e.target.closest("input[data-f]");if(ti){const v=ti.value||"";if(v&&!TRX.test(v))return;setTime(ti.dataset.k,ti.dataset.f,v);const [,m,d]=ti.dataset.k.split("-").map(Number);flash(m+"月"+d+"日の"+(ti.dataset.f==="s"?"始業":"終業")+"を"+(v||"未入力")+"にしました");renderMonth();return}const sl=e.target.closest("select[data-k]");if(!sl)return;const k=sl.dataset.k,v=sl.value;setLeave(k,v);const [y,m,d]=k.split("-").map(Number);flash(m+"月"+d+"日を「"+(v?LV[v]:"通常勤務")+"」にしました");renderMonth();if(key(cur)===k)renderDay()});
 
 render();tick();
 setStatus("この端末に保存中");
@@ -474,9 +497,9 @@ setStatus("この端末に保存中");
         if(doc.exists&&doc.id==="timer"){if(!doc.metadata.hasPendingWrites){const t=doc.data()||{};const nr=COS.some(c=>c.k===t.co)&&Number(t.start)>0?{co:String(t.co),start:Number(t.start)}:null;if(JSON.stringify(nr)!==JSON.stringify(run)){run=nr;try{localStorage.setItem("kosu-timer",JSON.stringify(run))}catch(e){}}}return}
         if(!doc.exists||!/^\d{4}-\d{2}$/.test(doc.id))return;remote.add(doc.id);
         if(dirty.has(doc.id)||doc.metadata.hasPendingWrites)return;
-        const body=doc.data()||{};months[doc.id]={days:JSON.parse(JSON.stringify(body.days||{})),leave:JSON.parse(JSON.stringify(body.leave||{}))};
+        const body=doc.data()||{};months[doc.id]={days:JSON.parse(JSON.stringify(body.days||{})),leave:JSON.parse(JSON.stringify(body.leave||{})),hours:JSON.parse(JSON.stringify(body.hours||{}))};
       });
-      if(!snap.metadata.fromCache)Object.keys(months).forEach(ym=>{if(!remote.has(ym)&&(Object.keys((months[ym]||{}).days||{}).length||Object.keys((months[ym]||{}).leave||{}).length)){dirty.add(ym)}});
+      if(!snap.metadata.fromCache)Object.keys(months).forEach(ym=>{if(!remote.has(ym)&&(Object.keys((months[ym]||{}).days||{}).length||Object.keys((months[ym]||{}).leave||{}).length||Object.keys((months[ym]||{}).hours||{}).length)){dirty.add(ym)}});
       cache();render();tick();if(dirty.size)scheduleSave();
     },()=>{clearTimeout(wait);setStatus("同期できません（この端末には保存されています）")});
   }catch(e){}
