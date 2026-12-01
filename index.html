@@ -185,7 +185,7 @@ pre,.scroll{overflow-x:auto}
     <div class="rows" id="mrows"></div>
   </div>
   <div class="scroll"><table id="mtable"></table></div>
-  <div class="note">「有給」列で全休・半休を選ぶと、稼働日と稼働可能時間に反映されます（半休＝3時間30分）。始業・終業は稼働日に8:30／16:30が入っています。変えた時刻は太字で表示されます。この一覧は上の入力中の日付とは連動しません。</div>
+  <div class="note">稼働可能時間は日ごとに「終業−始業」で計算し、6時間を超える日は休憩1時間を差し引きます（初期値 8:30〜16:30＝7時間）。半休の日は始業・終業が空欄なら3時間30分、入れればその時間で計算します。全休・土日祝も、時刻を入れた日は稼働日として数えます。変えた時刻は太字で表示されます。この一覧は上の入力中の日付とは連動しません。</div>
 </section>
 
 <section class="band bk">
@@ -276,16 +276,19 @@ const dayData=k=>((months[ymOf(k)]||{}).days||{})[k]||{};
 const getMin=(k,c)=>Math.max(0,Number(dayData(k)[c])||0);
 const dayTotal=k=>COS.reduce((s,c)=>s+getMin(k,c.k),0);
 const leaveOf=k=>{const v=((months[ymOf(k)]||{}).leave||{})[k];return v==="full"||v==="half"?v:""};
-const capOf=d=>{if(!isWork(d))return 0;const l=leaveOf(key(d));return l==="full"?0:l==="half"?CAP/2:CAP};
+const toMin=t=>{const [h,m]=t.split(":").map(Number);return h*60+m};
+const spanOf=d=>{const s=timeOf(d,"s"),e=timeOf(d,"e");if(!TRX.test(s)||!TRX.test(e))return null;const sp=toMin(e)-toMin(s);if(sp<=0)return null;return sp>360?sp-60:sp};
+const capOf=d=>{const sp=spanOf(d);if(sp!==null)return sp;if(!isWork(d))return 0;const l=leaveOf(key(d));return l==="full"?0:l==="half"?CAP/2:CAP};
 const DEF_S="08:30",DEF_E="16:30",TRX=/^([01]\d|2[0-3]):[0-5]\d$/;
 const timeOf=(d,f)=>{const k=key(d),h=((months[ymOf(k)]||{}).hours||{})[k];
   if(h&&typeof h[f]==="string")return h[f];
-  return isWork(d)&&leaveOf(k)!=="full"?(f==="s"?DEF_S:DEF_E):""};
+  return defTime(d,f)};
+const defTime=(d,f)=>isWork(d)&&!leaveOf(key(d))?(f==="s"?DEF_S:DEF_E):"";
 function setTime(k,f,v){
   const ym=ymOf(k);const m=months[ym]=months[ym]||{days:{}};
   m.hours=Object.assign({},m.hours);const h=Object.assign({},m.hours[k]);
   const [y,mo,dd]=k.split("-").map(Number),d=new Date(y,mo-1,dd,12);
-  const def=isWork(d)&&leaveOf(k)!=="full"?(f==="s"?DEF_S:DEF_E):"";
+  const def=defTime(d,f);
   if(v===def)delete h[f];else h[f]=v;
   if(Object.keys(h).length)m.hours[k]=h;else delete m.hours[k];
   cache();dirty.add(ym);scheduleSave();
@@ -340,7 +343,9 @@ function renderDay(){
   const tag=$("dtag"),off=!isWork(d),lv=off?"":leaveOf(k),cap=capOf(d);
   tag.textContent=HOL.has(k)?"祝日":off?"休日":lv?LV[lv]:(k===key(new Date())?"今日":"稼働日");
   tag.className="tag"+(off?" off":lv?" lv":"");
-  $("lunch").textContent=off?"休日のため稼働時間は0として扱います":lv==="full"?"有給（全日）のため稼働時間は0です":lv==="half"?"有給（半日）のため稼働3時間30分を100%として表示":"稼働7時間（8:30–16:30、昼休憩1時間を除く）を100%として表示";
+  const sp=spanOf(d);
+  $("lunch").textContent=sp!==null?"始業 "+timeOf(d,"s").replace(/^0/,"")+"〜終業 "+timeOf(d,"e").replace(/^0/,"")+(sp<toMin(timeOf(d,"e"))-toMin(timeOf(d,"s"))?"、休憩1時間を除く":"")+"："+fmt(sp)+"を100%として表示"+(lv?"（"+LV[lv]+"）":"")
+    :off?"休日のため稼働時間は0として扱います（日付一覧で始業・終業を入れると反映）":lv==="full"?"有給（全日）のため稼働時間は0です":lv==="half"?"有給（半日）のため稼働3時間30分を100%として表示（日付一覧で始業・終業を入れると反映）":"稼働7時間を100%として表示";
   const t=dayTotal(k);
   $("dtotal").innerHTML=fmt(t)+"<small>/ "+fmt(cap)+"</small>";
   const r=cap-t;
@@ -366,11 +371,12 @@ function renderMonth(){
   days.forEach(d=>COS.forEach(c=>tot[c.k]+=getMin(key(d),c.k)));
   const all=COS.reduce((s,c)=>s+tot[c.k],0),cap=days.reduce((s,d)=>s+capOf(d),0);
   const nf=work.filter(d=>leaveOf(key(d))==="full").length,nh=work.filter(d=>leaveOf(key(d))==="half").length;
-  const wdays=cap/CAP;
+  const wdays=days.reduce((s,d)=>s+(capOf(d)>0?(isWork(d)&&leaveOf(key(d))==="half"?.5:1):0),0);
   $("mtotal").textContent=fmt(all);
   $("mdays").textContent=(wdays%1?wdays.toFixed(1):wdays)+"日";
   $("mrate").textContent=cap?Math.round(all/cap*100)+"%":"—";
-  $("mcap").textContent="所定 "+work.length+"日"+(nf||nh?"から有給 全日"+nf+"日・半日"+nh+"回を除いて":"")+"、稼働可能時間 "+fmt(cap)+"。稼働率はこれに対する記録済み工数の割合です。";
+  const ex=days.filter(d=>!isWork(d)&&capOf(d)>0).length;
+  $("mcap").textContent="所定 "+work.length+"日"+(nf||nh?"（有給 全日"+nf+"日・半日"+nh+"回）":"")+(ex?"＋休日出勤 "+ex+"日":"")+"。稼働可能時間 "+fmt(cap)+"（始業・終業から計算）。稼働率はこれに対する記録済み工数の割合です。";
   const mx=Math.max(1,...COS.map(c=>tot[c.k]));
   $("mrows").innerHTML=COS.map(c=>"<div class='row'><span><span class='sw' style='background:var(--c"+c.k+")'></span>"+c.n+"</span><span class='bar'><i style='width:"+(tot[c.k]/mx*100)+"%;background:var(--c"+c.k+")'></i></span><span class='r num'>"+fmt(tot[c.k])+"<small>"+(all?Math.round(tot[c.k]/all*100):0)+"%</small></span></div>").join("");
   renderTable(days,tot,all);
@@ -477,7 +483,7 @@ $("bkDo").onclick=()=>{
   $("bkConfirm").classList.remove("on");$("bkText").value="";render();tick();flash("バックアップから復元しました");
 };
 showLast();
-$("mtable").addEventListener("change",e=>{const ti=e.target.closest("input[data-f]");if(ti){const v=ti.value||"";if(v&&!TRX.test(v))return;setTime(ti.dataset.k,ti.dataset.f,v);const [,m,d]=ti.dataset.k.split("-").map(Number);flash(m+"月"+d+"日の"+(ti.dataset.f==="s"?"始業":"終業")+"を"+(v||"未入力")+"にしました");renderMonth();return}const sl=e.target.closest("select[data-k]");if(!sl)return;const k=sl.dataset.k,v=sl.value;setLeave(k,v);const [y,m,d]=k.split("-").map(Number);flash(m+"月"+d+"日を「"+(v?LV[v]:"通常勤務")+"」にしました");renderMonth();if(key(cur)===k)renderDay()});
+$("mtable").addEventListener("change",e=>{const ti=e.target.closest("input[data-f]");if(ti){const v=ti.value||"";if(v&&!TRX.test(v))return;setTime(ti.dataset.k,ti.dataset.f,v);const [,m,d]=ti.dataset.k.split("-").map(Number);flash(m+"月"+d+"日の"+(ti.dataset.f==="s"?"始業":"終業")+"を"+(v||"未入力")+"にしました");renderMonth();if(key(cur)===ti.dataset.k)renderDay();return}const sl=e.target.closest("select[data-k]");if(!sl)return;const k=sl.dataset.k,v=sl.value;setLeave(k,v);const [y,m,d]=k.split("-").map(Number);flash(m+"月"+d+"日を「"+(v?LV[v]:"通常勤務")+"」にしました");renderMonth();if(key(cur)===k)renderDay()});
 
 render();tick();
 setStatus("この端末に保存中");
